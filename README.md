@@ -9,8 +9,8 @@ Repository ini dibuat sebagai bagian dari pemenuhan Tugas Besar mata kuliah Fisi
 
 Anggota Kelompok
 
-1. Muhammad Fachry — 2042261060
-2. Raihan Al Faiz — 2042261052
+1. Raihan Al Faiz — 2042261052
+2. Muhammad Fachry — 2042261060
 
 Daftar Proyek
 
