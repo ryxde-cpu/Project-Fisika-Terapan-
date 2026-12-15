@@ -12,10 +12,8 @@ Anggota Kelompok
 1. Raihan Al Faiz — 2042261052
 2. Muhammad Fachry — 2042261060
 
-Daftar Proyek
-
-1. 
-2. Sistem Monitoring dan Pengendalian Tekanan pada Pipa.
+Nama Proyek
+Sistem Monitoring dan Pengendalian Tekanan pada Pipa.
 
 Tujuan
 
@@ -32,5 +30,5 @@ Teknologi yang Digunakan
 
 ---
 
-Departemen Teknik Instrumentasi
+Departemen Teknik Instrumentasi,
 Tugas Besar Fisika Terapan
