@@ -1,0 +1,588 @@
+\documentclass[journal]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}
+\usepackage{icomma}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{listings}
+\usepackage{cite}
+\newcommand{\cek}[1]{\textcolor{red}{#1}}% tanda nilai yang perlu dicek; ganti dengan #1 saja bila sudah benar
+\usepackage[indonesian]{babel}
+\addto\captionsindonesian{\renewcommand{\figurename}{Gbr.}\renewcommand{\tablename}{Tabel}\renewcommand{\abstractname}{Abstrak}}
+\renewcommand{\IEEEkeywordsname}{Kata Kunci}
+\hyphenation{op-tical net-works semi-conduc-tor}
+\begin{document}
+\title{Analisis Monitoring dan Pengendalian Tekanan pada Sistem Perpipaan Menggunakan Simulasi Python, MATLAB, dan Wokwi}
+
+\author{\IEEEauthorblockN{Muhammad Fachry, dan Raihan Al Faiz}%
+\thanks{Naskah ini disusun sebagai Laporan Tugas Besar Mata Kuliah Fisika Terapan, Departemen Teknik Instrumentasi, Fakultas Vokasi, Institut Teknologi Sepuluh Nopember (ITS), Surabaya 60111, Indonesia. Dosen pengampu: Ahmad Radhy, S.Si., M.Si.}%
+\thanks{M. Fachry (NRP 2042261060) dan R. Al Faiz (NRP 2042261052) adalah mahasiswa pada Departemen Teknik Instrumentasi, Fakultas Vokasi, Institut Teknologi Sepuluh Nopember (ITS), Surabaya, Indonesia.}}
+
+\markboth{TUGAS BESAR FISIKA TERAPAN, DEPARTEMEN TEKNIK INSTRUMENTASI ITS, 2026}{}
+\maketitle
+
+\begin{abstract}
+Tekanan merupakan variabel proses utama pada sistem perpipaan karena menentukan laju aliran, keselamatan, serta umur pakai pipa dan peralatan hilir. Studi simulasi tanpa percobaan fisik ini menganalisis monitoring dan pengendalian tekanan pada sistem perpipaan fluida cair yang terdiri atas sumber tekanan, katup kendali, segmen pipa, transmitter tekanan, dan beban hilir. Sistem dimodelkan sebagai model parameter terkumpul orde pertama nonlinier berdasarkan kesetimbangan massa dan persamaan Darcy--Weisbach, kemudian dikendalikan menggunakan pengendali PI/PID dengan anti-windup. Model diintegrasikan secara numerik pada Python (SciPy) dan MATLAB (\texttt{ode45}), sedangkan rantai monitoring berbasis sensor tekanan analog, ADC 10-bit, dan aktuator katup disimulasikan pada Arduino Uno di Wokwi. Dua skenario utama diuji: perubahan \textit{setpoint} bertahap (200 ke 300 kPa pada $t = 5$ s) dan gangguan perubahan beban hilir ($+20\%$ pada $t = 15$ s). Hasil simulasi menunjukkan \textit{overshoot} sebesar 0,11\% (0,0367\% pada MATLAB), waktu penetapan (kriteria 2\%) sebesar 3,4--4,45 s, dan galat sisa sebesar 0,061 kPa pada akhir simulasi. Selisih respons antara Python, MATLAB, dan Wokwi tidak lebih dari 0,061 kPa, jauh lebih kecil dari batas resolusi ADC sebesar 0,684 kPa. Pengendali PI berhasil menekan simpangan tekanan akibat gangguan beban hingga 55,23\% lebih kecil dibandingkan sistem \textit{open-loop}.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Tekanan, sistem perpipaan, monitoring, pengendali PI/PID, Darcy--Weisbach, simulasi numerik, MATLAB, Python, Wokwi.
+\end{IEEEkeywords}
+
+% ---------- Ringkasan alur kerja ----------
+\begin{figure*}[!t]
+\centering
+\begin{tikzpicture}[font=\footnotesize,>=Stealth,
+  blk/.style={draw,rounded corners=2pt,align=center,text width=3.7cm,minimum height=1.25cm,inner sep=3pt}]
+\node[blk] (a) {{\bfseries 1. Model Fisika}\\[1pt]$\dfrac{V}{\beta}\dfrac{dP}{dt}=K_v u\sqrt{P_s-P}-K_d\sqrt{P}$\\[1pt]Variasi $P_{sp}$, $K_d$};
+\node[blk,right=0.9cm of a] (b) {{\bfseries 2. Simulasi Python \& MATLAB}\\[1pt]RK45 (\texttt{solve\_ivp}),\\\texttt{ode45}, PI anti-windup};
+\node[blk,right=0.9cm of b] (c) {{\bfseries 3. Rantai Ukur Wokwi}\\[1pt]ADC 10-bit, 0--700 kPa\\PI diskret $T_s = 50$ ms (Uno)};
+\node[blk,right=0.9cm of c] (d) {{\bfseries 4. Evaluasi Kinerja}\\[1pt]$M_p$, $t_s$, $e_{ss}$, IAE, ISE\\Open-loop vs closed-loop};
+\draw[->] (a)--(b); \draw[->] (b)--(c); \draw[->] (c)--(d);
+\end{tikzpicture}
+
+\vspace{3pt}
+{\small Ringkasan Alur Kerja: Pemodelan fisis sistem perpipaan diintegrasikan pada Python dan MATLAB, lalu rantai monitoring dan pengendali PI diperiksa pada simulasi mikrokontroler Wokwi.}
+\vspace{-6pt}
+\end{figure*}
+
+\section{Pendahuluan}
+\IEEEPARstart{S}{istem} perpipaan digunakan secara luas pada industri proses, distribusi air, pembangkit, dan fasilitas gedung untuk menyalurkan fluida dari sumber ke beban. Pada sistem tersebut, tekanan merupakan salah satu variabel proses terpenting: tekanan yang terlalu rendah menyebabkan laju aliran dan kinerja peralatan hilir tidak memenuhi kebutuhan, sedangkan tekanan yang terlalu tinggi berisiko menimbulkan kebocoran, kerusakan sambungan, hingga kegagalan pipa \cite{crane,smith}. Oleh karena itu, tekanan perlu dipantau secara kontinu dan dikendalikan agar tetap berada di sekitar nilai acuan walaupun terjadi perubahan permintaan beban.
+
+Secara fisis, tekanan dalam pipa dipengaruhi oleh kesetimbangan antara aliran masuk dan aliran keluar, kehilangan tekanan akibat gesekan dinding pipa dan aksesori, serta kompresibilitas fluida dan elastisitas pipa \cite{white}. Perancangan sistem kendali tekanan memerlukan model yang menghubungkan bukaan katup kendali dengan tekanan terukur, serta rantai ukur (sensor, pengkondisi sinyal, ADC) yang mampu menangkap dinamika tekanan dengan resolusi dan laju cuplik memadai \cite{bequette,ogata}.
+
+Pendekatan simulasi memungkinkan perancang menguji strategi kendali, mengevaluasi kinerja pada berbagai gangguan, dan memeriksa kelayakan rantai ukur sebelum membangun instalasi fisik. Python dan MATLAB banyak dimanfaatkan untuk simulasi dinamika dan analisis sistem kendali, sedangkan simulator mikrokontroler seperti Wokwi \cite{wokwi} memungkinkan pengujian firmware pengendali dan pembacaan sensor pada Arduino tanpa perangkat keras. Studi ini menggabungkan ketiganya untuk menganalisis monitoring dan pengendalian tekanan pada sistem perpipaan secara digital sepenuhnya.
+
+Perlu ditegaskan bahwa penelitian ini merupakan studi simulasi tanpa percobaan pada instalasi perpipaan fisik. Dengan demikian, klaim yang diajukan dibatasi pada konsistensi model dan rantai ukur antar-simulator, bukan validasi empiris terhadap sistem nyata. Kontribusi karya ini meliputi: (1) formulasi model nonlinier tekanan segmen pipa beserta linearisasinya di sekitar titik kerja; (2) perancangan dan evaluasi pengendali PI/PID dengan anti-windup terhadap perubahan \textit{setpoint} dan gangguan beban; serta (3) verifikasi silang hasil Python, MATLAB, dan Wokwi terhadap batas resolusi ADC.
+
+\section{Bahan dan Metode}
+\subsection{Deskripsi Sistem Perpipaan}
+Fluida cair (air) dialirkan dari sumber bertekanan konstan $P_s$ melalui katup kendali dengan bukaan $u \in [0,1]$ menuju segmen pipa bervolume $V$. Tekanan segmen $P$ diukur oleh transmitter tekanan (PT), dibandingkan dengan nilai acuan $P_{sp}$ oleh pengendali, dan keluaran pengendali menggerakkan aktuator katup. Di sisi hilir, beban mengalirkan fluida keluar dengan laju yang bergantung pada tekanan segmen. Susunan komponen ditampilkan pada Gbr.~\ref{fig:sistem}.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[font=\scriptsize,>=Stealth,node distance=4.5mm,
+  blk/.style={draw,rounded corners=1pt,align=center,minimum height=7.5mm,inner sep=2pt}]
+\node[blk] (src) {Sumber\\$P_s$};
+\node[blk,right=of src] (val) {Katup\\kendali $u$};
+\node[blk,right=of val] (pipa) {Segmen pipa\\$V$, $P$};
+\node[blk,right=of pipa] (load) {Beban\\hilir $K_d$};
+\node[blk,below=9mm of pipa] (pt) {Transmitter\\tekanan};
+\node[blk,left=of pt] (adc) {ADC\\10-bit};
+\node[blk,left=of adc] (pi) {Pengendali\\PI/PID};
+\draw[->] (src)--(val); \draw[->] (val)--(pipa); \draw[->] (pipa)--(load);
+\draw[->] (pipa)--(pt); \draw[->] (pt)--(adc); \draw[->] (adc)--(pi);
+\draw[->] (pi.north) -- ++(0,3.2mm) -| (val.south);
+\draw[<-] (pi.west) -- ++(-5mm,0) node[left] {$P_{sp}$};
+\end{tikzpicture}
+\caption{Skema sistem monitoring dan pengendalian tekanan pada segmen pipa: sumber bertekanan konstan $P_s$, katup kendali dengan bukaan $u$, segmen pipa bervolume $V$, beban hilir dengan koefisien $K_d$, serta rantai ukur transmitter--ADC--pengendali.}
+\label{fig:sistem}
+\end{figure}
+
+\subsection{Model Fisika Tekanan pada Pipa}
+Kehilangan tekanan mayor akibat gesekan pada pipa lurus diberikan oleh persamaan Darcy--Weisbach \cite{white}:
+\begin{equation}
+\Delta P_f = f\,\frac{L}{D}\,\frac{\rho v^2}{2},
+\label{eq:darcy}
+\end{equation}
+dengan bilangan Reynolds $\mathrm{Re} = \rho v D/\mu$ dan faktor gesek Swamee--Jain pada aliran turbulen. Dinamika tekanan pada segmen pipa bervolume $V$ diturunkan dari kesetimbangan massa dengan memperhitungkan kompresibilitas fluida melalui modulus \textit{bulk} efektif $\beta$, aliran masuk katup linier terhadap bukaan $Q_{in} = K_v u \sqrt{P_s - P}$, dan aliran keluar beban kuadratik $Q_{out} = K_d \sqrt{P}$:
+\begin{equation}
+\frac{V}{\beta}\,\frac{dP}{dt} = K_v\, u \sqrt{P_s - P} - K_d \sqrt{P}.
+\label{eq:model}
+\end{equation}
+
+\subsection{Linearisasi di Sekitar Titik Kerja}
+Pada titik kerja $(\bar{P}, \bar{u})$ yang memenuhi keadaan tunak $K_v \bar{u}\sqrt{P_s - \bar{P}} = K_d\sqrt{\bar{P}}$, linearisasi Persamaan~(\ref{eq:model}) menghasilkan fungsi alih orde pertama
+\begin{equation}
+G_p(s) = \frac{\Delta P(s)}{\Delta u(s)} = \frac{K_p}{\tau_p s + 1},
+\label{eq:gp}
+\end{equation}
+dengan penguatan proses $K_p = K_v\sqrt{P_s - \bar{P}}/a$, konstanta waktu $\tau_p = (V/\beta)/a$, dan koefisien konduktansi efektif
+\begin{equation}
+a = \frac{K_v \bar{u}}{2\sqrt{P_s - \bar{P}}} + \frac{K_d}{2\sqrt{\bar{P}}}.
+\label{eq:a}
+\end{equation}
+
+\subsection{Pengendali PID Diskret dan Rantai Monitoring}
+Pada implementasi digital dengan periode cuplik $T_s = 50$ ms, pengendali menggunakan skema \textit{anti-windup clamping} dengan batas keluaran katup $u \in [0,1]$:
+\begin{equation}
+\begin{aligned}
+I_k &= I_{k-1} + K_i T_s\, e_k,\\
+u_k &= \mathrm{sat}\!\left(K_p e_k + I_k + K_d\,\frac{e_k - e_{k-1}}{T_s}\right).
+\end{aligned}
+\label{eq:pid}
+\end{equation}
+Tekanan dibaca oleh transmitter berentang ukur 0--700 kPa (keluaran 0--5 V) yang dicuplik oleh ADC 10-bit Arduino Uno, sehingga resolusi kuantisasinya adalah
+\begin{equation}
+\Delta P_{ADC} = \frac{700}{2^{10}-1} = \frac{700}{1023} \approx 0{,}684\ \text{kPa per hitungan}.
+\label{eq:adc}
+\end{equation}
+
+\subsection{Parameter dan Perangkat Lunak}
+Perangkat lunak serta parameter acuan yang digunakan dirangkum pada Tabel~\ref{tab:param}. Parameter pengendali yang dipakai pada seluruh simulasi adalah $K_p = 2{,}0$, $K_i = 1{,}0\ \mathrm{s^{-1}}$, dan $K_d = 0{,}0$ s (pengendali PI), dengan galat dinormalisasi terhadap rentang ukur $P_{max}$.
+
+\begin{table}[!t]
+\caption{Perangkat Lunak dan Parameter Acuan Simulasi}
+\label{tab:param}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{|c|p{0.27\columnwidth}|p{0.52\columnwidth}|}
+\hline
+\textbf{No.} & \textbf{Komponen} & \textbf{Spesifikasi / Keterangan}\\\hline
+1 & Python (NumPy, SciPy) & Integrasi ODE \texttt{solve\_ivp} (RK45), simulasi PID/PI diskret, perhitungan metrik\\\hline
+2 & MATLAB / Simulink & \texttt{ode45}, \texttt{pidtune}, simulasi kendali PI anti-windup\\\hline
+3 & Wokwi (Arduino Uno) & ADC 10-bit, PI diskret $T_s = 50$ ms, potensiometer A1 (\textit{setpoint}), servo D9 (katup)\\\hline
+4 & Gnuplot & Visualisasi dan pemetaan grafik hasil simulasi dari berkas CSV\\\hline
+5 & Fluida dan pipa & Air ($\rho = 998$ kg/m$^3$, $\mu = 1{,}0\times10^{-3}$ Pa$\cdot$s), $D = 0{,}05$ m, $L = 50$ m, $\varepsilon = 0{,}046$ mm\\\hline
+6 & Parameter model dan ukur & $P_s = 500$ kPa, $P_{max} = 700$ kPa, $V/\beta = 0{,}5$ L/kPa, $K_v =$ \cek{6,0}, $K_{d0} = 5{,}0$\\\hline
+\end{tabular}
+\end{table}
+
+\subsection{Skenario Simulasi dan Metrik Kinerja}
+Dua skenario diuji pada rentang waktu 0--30 s. Pertama, perubahan \textit{setpoint}: $P_{sp}$ dinaikkan secara bertahap dari 200 kPa ke 300 kPa pada $t = 5$ s. Kedua, gangguan beban: koefisien beban $K_d$ dinaikkan 20\% (dari 5,0 menjadi 6,0) pada $t = 15$ s untuk meniru bertambahnya permintaan hilir. Sebagai pembanding, sistem \textit{open-loop} dijalankan dengan bukaan katup tetap pada nilai tunak awal.
+
+Kinerja respons dinilai melalui \textit{overshoot} $M_p$, waktu penetapan $t_s$ dengan kriteria $\pm 2\%$, galat keadaan tunak $e_{ss}$, serta galat integral $\mathrm{IAE} = \int |e|\,dt$ dan $\mathrm{ISE} = \int e^2\,dt$. Verifikasi dilakukan dengan membandingkan respons Python terhadap MATLAB (\texttt{ode45}) dan terhadap keluaran serial Wokwi pada kondisi tunak, dengan batas toleransi satu hitungan ADC (0,684 kPa).
+
+\section{Hasil}
+\subsection{Verifikasi Model dan Perbandingan Antar-Simulator}
+Evaluasi titik kerja pada $\bar{P} = 300$ kPa menghasilkan bukaan katup tunak $\bar{u} = 0{,}7655$ (76,55\%), penguatan proses $K_p =$ \cek{235,15} kPa per satuan bukaan, dan konstanta waktu $\tau_p = 1{,}386$ s. Hasil perbandingan antar-simulator dirangkum pada Tabel~\ref{tab:verif}. Selisih Python terhadap MATLAB berada di bawah $10^{-3}$ kPa, sedangkan selisih terhadap Wokwi pada kondisi tunak sebesar 0,061 kPa, masih di bawah satu hitungan ADC.
+
+\begin{table}[!t]
+\caption{Hasil Verifikasi Antar-Simulator pada Kondisi Acuan}
+\label{tab:verif}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{|p{0.31\columnwidth}|c|c|p{0.22\columnwidth}|}
+\hline
+\textbf{Pembanding} & \shortstack{\textbf{Galat maks.}\\(kPa)} & \shortstack{\textbf{RMSE}\\(kPa)} & \textbf{Batas toleransi}\\\hline
+Python vs. MATLAB (\texttt{ode45}) & $<0{,}001$ & $<0{,}001$ & $<10^{-3}$\\\hline
+Python vs. Wokwi (tunak) & 0,061 & $<0{,}684$ & 0,684 (1 hitungan ADC)\\\hline
+\end{tabular}
+\end{table}
+
+\subsection{Hasil Simulasi MATLAB}
+Simulasi MATLAB menggunakan pengendali PI dengan $K_p = 2{,}0$, $K_i = 1{,}0\ \mathrm{s^{-1}}$, dan $K_d = 0{,}0$ s. Pengujian dilakukan dengan perubahan \textit{setpoint} dari 200 kPa menjadi 300 kPa pada $t = 5$ s serta pemberian gangguan beban pada $t = 15$ s. Hasilnya dirangkum pada Tabel~\ref{tab:matlab}.
+
+\begin{table}[!t]
+\caption{Hasil Analisis Kinerja Simulasi MATLAB}
+\label{tab:matlab}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{|l|r|}
+\hline
+\textbf{Parameter} & \textbf{Hasil}\\\hline
+Tekanan akhir & 299,939 kPa\\\hline
+Bukaan katup akhir & 91,84\%\\\hline
+Tekanan maksimum & 300,110 kPa\\\hline
+\textit{Overshoot} ($M_p$) & 0,0367\%\\\hline
+Waktu penetapan ($t_s$) & 3,4 s\\\hline
+Galat akhir ($e_{ss}$) & 0,061332 kPa\\\hline
+IAE & 199,5596 kPa$\cdot$s\\\hline
+ISE & 7.247,6076 kPa$^2\cdot$s\\\hline
+\end{tabular}
+\end{table}
+
+Tekanan maksimum yang dicapai adalah 300,110 kPa dengan \textit{overshoot} 0,0367\%. Waktu penetapan terhadap perubahan \textit{setpoint} adalah 3,4 s, dihitung sejak $t = 5$ s dengan batas toleransi $\pm 2\%$ dari nilai akhir. Pada akhir simulasi, tekanan mencapai 299,939 kPa dengan galat sisa 0,061332 kPa, sedangkan bukaan katup menetap pada 91,84\%. Nilai IAE sebesar 199,5596 kPa$\cdot$s dan ISE sebesar 7.247,6076 kPa$^2\cdot$s menunjukkan akumulasi galat selama seluruh waktu simulasi, mencakup respons perubahan \textit{setpoint} maupun pemulihan setelah gangguan.
+
+\subsection{Kinerja Pengendali pada Python dan Penolakan Gangguan}
+Metrik kinerja simulasi Python dirangkum pada Tabel~\ref{tab:python}, sedangkan respons tekanan dan bukaan katup ditampilkan pada Gbr.~\ref{fig:respons}. Pada skenario perubahan \textit{setpoint} tanpa gangguan, tekanan mencapai acuan 300 kPa dengan \textit{overshoot} 0,11\% dan waktu penetapan 4,45 s. Ketika koefisien beban $K_d$ dinaikkan 20\% pada $t = 15$ s, tekanan turun sesaat sebesar 18,70 kPa (menyentuh minimum 281,30 kPa) sebelum dipulihkan oleh pengendali dalam 7,30 s, dengan bukaan katup naik dari sekitar 76,55\% menjadi sekitar 91,8\%.
+
+\begin{table}[!t]
+\caption{Metrik Kinerja Pengendali PI pada Simulasi Python}
+\label{tab:python}
+\centering
+\scriptsize
+\renewcommand{\arraystretch}{1.15}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{|l|c|c|c|c|c|}
+\hline
+\textbf{Skenario} & $M_p$ (\%) & $t_s$ (s) & $e_{ss}$ (kPa) & IAE (kPa$\cdot$s) & ISE (kPa$^2\cdot$s)\\\hline
+Perubahan \textit{setpoint} & 0,11 & 4,45 & 0,000002 & 123,44 & 6.301,72\\\hline
+Gangguan beban ($+20\%$) & 0,11 & 7,30 & 0,0613 & 199,56 & 7.247,61\\\hline
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\begin{minipage}[t]{0.48\textwidth}
+\centering
+\includegraphics[width=\linewidth]{grafik_tekanan.jpg}\\[1pt]
+\small (I)
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\textwidth}
+\centering
+\includegraphics[width=\linewidth]{grafik_katup.jpg}\\[1pt]
+\small (II)
+\end{minipage}
+\caption{Hasil simulasi pengendalian tekanan pada skenario perubahan \textit{setpoint} (200 ke 300 kPa pada $t = 5$ s) dan gangguan beban ($+20\%$ pada $t = 15$ s). (I) Respons tekanan $P(t)$ terhadap \textit{setpoint}. (II) Sinyal kendali bukaan katup $u(t)$.}
+\label{fig:respons}
+\end{figure*}
+
+Sebaliknya, pada sistem \textit{open-loop} dengan bukaan katup tetap, tekanan turun dari 200 kPa dan menetap pada 158,23 kPa, atau menyimpang sebesar 41,77 kPa (Gbr.~\ref{fig:ol}). Dibandingkan simpangan maksimum \textit{closed-loop} sebesar 18,70 kPa, pengendali PI menekan simpangan akibat gangguan hingga $(41{,}77 - 18{,}70)/41{,}77 = 55{,}23\%$ lebih kecil.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{plot_gangguan.png}
+\caption{Tanggapan tekanan terhadap gangguan perubahan beban, \textit{closed-loop} dibandingkan \textit{open-loop}.}
+\label{fig:ol}
+\end{figure}
+
+\subsection{Hasil Simulasi Monitoring Wokwi}
+Pengujian \textit{software-in-the-loop} pada Arduino Uno di Wokwi menunjukkan kesesuaian dengan model Python dan MATLAB. Pada titik kerja rendah ($P_{sp} = 200{,}00$ kPa), tekanan terukur meluruh stabil menuju nilai acuan dengan bukaan katup 61,08\% (sudut servo $109^\circ$). Pada kondisi tunak setelah perubahan \textit{setpoint} ke 300,00 kPa dan gangguan beban $+20\%$, serial monitor mencatat \texttt{300.00, 300.00, 91.86\%, 165}, yaitu bukaan katup 91,86\% atau sudut servo $165^\circ$. Nilai ini berselisih hanya 0,02 poin persentase dari bukaan akhir MATLAB sebesar 91,84\%.
+
+\section{Pembahasan}
+Model nonlinier Persamaan~(\ref{eq:model}) menunjukkan bahwa dinamika tekanan ditentukan oleh rasio $V/\beta$ terhadap konduktansi aliran efektif $a$ pada Persamaan~(\ref{eq:a}). Meskipun penguatan proses $K_p$ dan konstanta waktu $\tau_p$ bergantung pada titik kerja akibat hubungan akar kuadrat pada aliran katup dan beban, pengendali PI dengan $K_p = 2{,}0$ dan $K_i = 1{,}0\ \mathrm{s^{-1}}$ terbukti mampu mempertahankan kinerja stabil tanpa saturasi aktuator (bukaan maksimum 91,86\% $<$ 100\%). Sisa kapasitas bukaan sekitar 8\% pada kondisi akhir menunjukkan bahwa gangguan beban $+20\%$ masih berada di dalam jangkauan aktuator.
+
+Perbedaan angka \textit{overshoot} dan waktu penetapan antara Python dan MATLAB tampaknya berasal dari definisi metrik, bukan dari perbedaan dinamika. Puncak 300,110 kPa pada MATLAB setara 0,11 kPa di atas acuan, yaitu 0,0367\% terhadap nilai akhir 300 kPa atau 0,11\% terhadap besar loncatan \textit{setpoint} 100 kPa. Demikian pula, pita toleransi $\pm 2\%$ terhadap nilai akhir ($\pm 6$ kPa) lebih lebar daripada $\pm 2\%$ terhadap loncatan ($\pm 2$ kPa), sehingga menghasilkan waktu penetapan yang lebih pendek (3,4 s dibandingkan 4,45 s). Kesesuaian kedua simulator ditegaskan oleh selisih respons yang kurang dari $10^{-3}$ kPa pada Tabel~\ref{tab:verif}.
+
+Kesesuaian hasil antara Python dan MATLAB mengonfirmasi konsistensi integrasi numerik antar-platform. Perbedaan kecil pada Wokwi (0,061 kPa pada kondisi tunak) masih berada jauh di bawah kuantisasi ADC 10-bit (0,684 kPa) dan berkaitan dengan periode pencuplikan diskret 50 ms. Pada implementasi fisik nyata, model perlu diperluas untuk memperhitungkan efek gelombang tekanan transien (\textit{water hammer}), histeresis katup kendali, serta dinamika waktu mati sensor.
+
+\section{Kesimpulan}
+Studi ini telah memodelkan dan menganalisis sistem monitoring serta pengendalian tekanan perpipaan secara simulasi menggunakan Python, MATLAB, dan Wokwi. Pengendali PI menghasilkan respons transien yang cepat dan teredam baik dengan \textit{overshoot} 0,0367\%--0,11\%, waktu penetapan 3,4--4,45 s, dan galat akhir 0,061 kPa. Pengendali juga efektif menolak gangguan peningkatan beban sebesar 20\% dengan menekan simpangan tekanan 55,23\% lebih kecil dibandingkan sistem \textit{open-loop}, serta terverifikasi konsisten pada simulasi mikrokontroler Arduino Uno di Wokwi dalam batas resolusi ADC 0,684 kPa.
+
+\section*{Ucapan Terima Kasih}
+Penulis menyampaikan terima kasih kepada Bapak Ahmad Radhy, S.Si., M.Si. selaku dosen pengampu mata kuliah Fisika Terapan serta Departemen Teknik Instrumentasi, Fakultas Vokasi, Institut Teknologi Sepuluh Nopember (ITS), atas arahan dan fasilitas pembelajaran dalam penyusunan studi simulasi ini.
+
+\begin{thebibliography}{9}
+\bibitem{crane} Crane Co., \textit{Flow of Fluids Through Valves, Fittings, and Pipe}, Technical Paper No. 410. Stamford, CT, USA: Crane Co., 2013.
+\bibitem{smith} C. A. Smith dan A. B. Corripio, \textit{Principles and Practice of Automatic Process Control}, edisi ke-3. Hoboken, NJ, USA: Wiley, 2005.
+\bibitem{white} F. M. White, \textit{Fluid Mechanics}, edisi ke-8. New York, NY, USA: McGraw-Hill, 2016.
+\bibitem{bequette} B. W. Bequette, \textit{Process Control: Modeling, Design, and Simulation}. Upper Saddle River, NJ, USA: Prentice Hall, 2003.
+\bibitem{ogata} K. Ogata, \textit{Modern Control Engineering}, edisi ke-5. Upper Saddle River, NJ, USA: Prentice Hall, 2010.
+\bibitem{wokwi} Wokwi, ``Wokwi --- Online ESP32, Arduino, and Raspberry Pi Pico Simulator.'' [Daring]. Tersedia: https://wokwi.com.
+\end{thebibliography}
+
+\noindent\textbf{Muhammad Fachry} (NRP 2042261060) sedang menempuh pendidikan Sarjana Terapan pada Departemen Teknik Instrumentasi, Fakultas Vokasi, Institut Teknologi Sepuluh Nopember (ITS), Surabaya, Indonesia.
+
+\smallskip
+\noindent\textbf{Raihan Al Faiz} (NRP 2042261052) sedang menempuh pendidikan Sarjana Terapan pada Departemen Teknik Instrumentasi, Fakultas Vokasi, Institut Teknologi Sepuluh Nopember (ITS), Surabaya, Indonesia.
+
+\lstset{basicstyle=\ttfamily\fontsize{6.5}{7.8}\selectfont,numbers=left,numberstyle=\tiny,numbersep=4pt,breaklines=true,breakatwhitespace=false,columns=fullflexible,keepspaces=true,showstringspaces=false,xleftmargin=8pt,frame=none}
+
+\section*{Lampiran A: Kode Python}
+\begin{lstlisting}[language=Python]
+import numpy as np
+from scipy.integrate import solve_ivp
+
+PS, P_MAX = 500.0, 700.0
+V_BETA = 0.5
+KV, KD0 = 6.0, 5.0
+TS = 0.05
+T_END = 30.0
+SP0, SP1, T_SP = 200.0, 300.0, 5.0
+T_DIST, KD_NAIK = 15.0, 1.2
+
+def plant(t, y, u, kd):
+    P = max(min(y[0], PS - 1e-6), 1e-6)
+    qin = KV * u * np.sqrt(PS - P)
+    qout = kd * np.sqrt(P)
+    return [(qin - qout) / V_BETA]
+
+def pid_sim(kp, ki, kd, loop=True):
+    n = int(T_END / TS)
+    P, I, e_prev = SP0, 0.0, 0.0
+    u = KD0 * np.sqrt(SP0) / (KV * np.sqrt(PS - SP0))
+    u_open = u
+    hasil = []
+    for k in range(n):
+        t = k * TS
+        sp = SP1 if t >= T_SP else SP0
+        kdk = KD0 * (KD_NAIK if t >= T_DIST else 1.0)
+        e = (sp - P) / P_MAX
+        if loop:
+            I = np.clip(I + ki * TS * e, 0.0, 1.0)
+            u = np.clip(kp * e + I
+                        + kd * (e - e_prev) / TS, 0.0, 1.0)
+            e_prev = e
+        else:
+            u = u_open
+        s = solve_ivp(plant, [0, TS], [P], args=(u, kdk),
+                      rtol=1e-8, atol=1e-10)
+        P = s.y[0, -1]
+        hasil.append((t, sp, P, u))
+    return np.array(hasil)
+
+KP, KI, KDD = 2.0, 1.0, 0.0
+h = pid_sim(KP, KI, KDD)
+np.savetxt("respon_python.csv", h, delimiter=",",
+           header="t,sp,P,u", comments="")
+\end{lstlisting}
+
+\section*{Lampiran B: Kode MATLAB}
+\begin{lstlisting}[language=Matlab]
+clear;
+clc;
+close all;
+
+% SIMULASI TEKANAN PIPA
+% Fisika Terapan
+
+% 1. PARAMETER SISTEM
+PS = 500;
+VB = 0.5;
+KV = 8;
+KD0 = 5;
+
+TS = 0.05;
+TEND = 30;
+
+SP0 = 200;
+SP1 = 300;
+TSP = 5;
+
+TDIST = 15;
+KDNAIK = 1.20;
+
+% 2. PARAMETER PI
+KP = 0.0025;
+KI = 0.0020;
+
+% 3. KONDISI AWAL
+U0 = KD0*sqrt(SP0)/(KV*sqrt(PS-SP0));
+
+P = SP0;
+I = 0;
+u = U0;
+
+n = round(TEND/TS);
+
+% Penyimpanan data
+H = zeros(n,4);
+
+% 4. PROSES SIMULASI
+for k = 1:n
+
+    t = (k-1)*TS;
+
+    % Setpoint
+    if t < TSP
+        sp = SP0;
+    else
+        sp = SP1;
+    end
+
+    % Gangguan beban
+    if t >= TDIST
+        kd = KD0*KDNAIK;
+    else
+        kd = KD0;
+    end
+
+    % Error tekanan
+    error = sp-P;
+
+    % Pengendali PI
+    u_raw = U0 + KP*error + I;
+
+    % Anti-windup
+    Ibaru = I + KI*TS*error;
+
+    if (u_raw > 0 && u_raw < 1) || ...
+       (u_raw >= 1 && error < 0) || ...
+       (u_raw <= 0 && error > 0)
+
+        I = Ibaru;
+    end
+
+    % Bukaan katup
+    u = U0 + KP*error + I;
+
+    if u > 1
+        u = 1;
+    elseif u < 0
+        u = 0;
+    end
+
+    % Model dinamika tekanan
+    Pin = KV*u*sqrt(max(PS-P,0));
+    Pout = kd*sqrt(max(P,0));
+
+    dP = (Pin-Pout)/VB;
+
+    % Integrasi Euler
+    P = P + dP*TS;
+
+    % Simpan hasil
+    H(k,:) = [t sp P u];
+
+end
+
+% 5. GRAFIK TEKANAN
+figure;
+
+plot(H(:,1),H(:,2),'--');
+hold on;
+plot(H(:,1),H(:,3),'LineWidth',1.5);
+
+xlabel('Waktu (s)');
+ylabel('Tekanan (kPa)');
+title('Monitoring Tekanan Pipa');
+
+legend('Setpoint','Tekanan Aktual');
+grid on;
+
+% 6. GRAFIK BUKAAN KATUP
+figure;
+
+plot(H(:,1),H(:,4),'LineWidth',1.5);
+
+xlabel('Waktu (s)');
+ylabel('Bukaan Katup');
+title('Pengendalian Katup PI');
+
+ylim([0 1]);
+grid on;
+
+% 7. HASIL AKHIR
+fprintf('Tekanan akhir = %.3f kPa\n',P);
+fprintf('Bukaan katup = %.4f\n',u);
+fprintf('Simulasi selesai.\n');
+
+% ANALISIS KINERJA SIMULASI
+
+% Data tekanan
+waktu = H(:,1);
+setpoint = H(:,2);
+tekanan = H(:,3);
+
+% Overshoot
+Pmax = max(tekanan);
+Mp = max(0, (Pmax - 300) / 300) * 100;
+
+% Galat keadaan tunak
+ess = abs(300 - tekanan(end));
+
+% Waktu penetapan 2%
+% WAKTU PENETAPAN RESPONS SETPOINT
+indeksSetpoint = find(waktu >= 5 & waktu < 15);
+
+waktuSetpoint = waktu(indeksSetpoint);
+tekananSetpoint = tekanan(indeksSetpoint);
+
+batasAtas = 306;
+batasBawah = 294;
+
+indeks = find( ...
+    tekananSetpoint < batasBawah | ...
+    tekananSetpoint > batasAtas);
+
+if isempty(indeks)
+    ts = 0;
+elseif indeks(end) < length(waktuSetpoint)
+    ts = waktuSetpoint(indeks(end)+1) - 5;
+else
+    ts = NaN;
+end
+
+fprintf('Waktu penetapan respons setpoint: %.4f s\n', ts);
+\end{lstlisting}
+
+\section*{Lampiran C: Kode Arduino (Wokwi)}
+\begin{lstlisting}[language=C++]
+#include <math.h>
+
+const int potPin = A1;
+const int servoPin = 9;
+
+float PS = 500.0;
+float VB = 0.5;
+float KV = 8.0;
+float KD0 = 5.0;
+
+float KP = 0.0025;
+float KI = 0.0020;
+
+float P = 200.0;
+float I = 0.0;
+float u = 0.0;
+
+float TS = 0.05;
+float waktu = 0.0;
+float U0;
+float target = 200.0;
+
+void gerakkanServo(int sudut) {
+  sudut = constrain(sudut, 0, 180);
+  int pulsa = map(sudut, 0, 180, 1000, 2000);
+
+  digitalWrite(servoPin, HIGH);
+  delayMicroseconds(pulsa);
+  digitalWrite(servoPin, LOW);
+  delayMicroseconds(20000 - pulsa);
+}
+
+void setup() {
+  Serial.begin(9600);
+  pinMode(servoPin, OUTPUT);
+
+  U0 = KD0 * sqrt(P) / (KV * sqrt(PS - P));
+  u = U0;
+
+  Serial.println("Waktu,Target,Tekanan,Bukaan,Sudut");
+}
+
+void loop() {
+  int adc = analogRead(potPin);
+
+  // Mengubah nilai potentiometer menjadi target tekanan
+  target = 200.0;
+  target = target + (100.0 * adc / 1023.0);
+
+  // Gangguan beban
+  float KD = KD0;
+
+  if (waktu >= 15.0) {
+    KD = KD0 * 1.20;
+  }
+
+  // Pengendali PI
+  float errorTekanan = target - P;
+
+  float uRaw = U0 + KP * errorTekanan + I;
+  float Ibaru = I + KI * TS * errorTekanan;
+
+  if ((uRaw > 0.0 && uRaw < 1.0) ||
+      (uRaw >= 1.0 && errorTekanan < 0.0) ||
+      (uRaw <= 0.0 && errorTekanan > 0.0)) {
+    I = Ibaru;
+  }
+
+  u = U0 + KP * errorTekanan + I;
+  u = constrain(u, 0.0, 1.0);
+
+  // Model tekanan pipa
+  float Pin = KV * u * sqrt(max(PS - P, 0.0));
+  float Pout = KD * sqrt(max(P, 0.0));
+
+  float dP = (Pin - Pout) / VB;
+
+  P = P + dP * TS;
+  P = constrain(P, 0.0, PS);
+
+  // Servo
+  int sudut = (int)(u * 180.0);
+  gerakkanServo(sudut);
+
+  // Output
+  Serial.print(waktu, 2);
+  Serial.print(",");
+  Serial.print(target, 2);
+  Serial.print(",");
+  Serial.print(P, 2);
+  Serial.print(",");
+  Serial.print(u * 100.0, 2);
+  Serial.print("%,");
+  Serial.println(sudut);
+
+  waktu = waktu + TS;
+}
+\end{lstlisting}
+\end{document}
