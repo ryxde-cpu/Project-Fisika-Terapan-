@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "author": "Anonymous maker",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "wokwi-arduino-uno", "id": "uno", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-potentiometer", "id": "pot1", "top": -97.3, "left": 9.4, "attrs": {} },
+    { "type": "wokwi-servo", "id": "servo1", "top": -117.2, "left": 124.8, "attrs": {} }
+  ],
+  "connections": [
+    [ "uno:5V", "pot1:VCC", "red", [ "v0" ] ],
+    [ "uno:GND.1", "pot1:GND", "black", [ "v0" ] ],
+    [ "uno:9", "servo1:PWM", "green", [ "v0" ] ],
+    [ "uno:GND.1", "servo1:GND", "black", [ "v0" ] ],
+    [ "uno:5V", "servo1:V+", "red", [ "v0" ] ],
+    [ "pot1:SIG", "uno:A1", "green", [ "v0" ] ]
+  ],
+  "dependencies": {}
+}
